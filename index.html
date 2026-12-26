@@ -1,0 +1,121 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Embervale — An Open World</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#101820;color:#f4ead5;font-family:Georgia,serif;overflow:hidden}
+#wrap{display:flex;flex-direction:column;height:100vh}header{padding:8px 14px;display:flex;gap:18px;align-items:center;background:#182635;border-bottom:2px solid #c9a45c}
+header b{font-size:20px;letter-spacing:2px;color:#ffd98a}#hud{font-size:14px}canvas{flex:1;width:100%;display:block;background:#5d8a4a;cursor:crosshair}
+#overlay{position:fixed;inset:0;background:radial-gradient(circle at 50% 35%,#2c4a63,#0d1620 75%);display:flex;align-items:center;justify-content:center;z-index:5}
+.card{max-width:640px;padding:36px;text-align:center;background:rgba(16,24,32,.88);border:2px solid #c9a45c;border-radius:16px;box-shadow:0 20px 60px #000}
+h1{margin:0;font-size:52px;color:#ffd98a;letter-spacing:4px}.sub{color:#bcd0e0;font-style:italic}
+button{background:#c9a45c;color:#17222e;border:0;padding:13px 34px;font-size:18px;border-radius:10px;cursor:pointer;font-family:inherit;font-weight:bold}
+button:hover{background:#ffd98a}.keys{text-align:left;line-height:1.9;margin:18px auto;max-width:440px}
+#toast{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:rgba(13,22,32,.92);border:1px solid #c9a45c;padding:12px 20px;border-radius:12px;max-width:80vw;text-align:center;display:none;z-index:4}
+</style></head><body>
+<div id="overlay"><div class="card"><h1>EMBERVALE</h1><p class="sub">A small open world of towns, wanderers and lost star-shards.</p>
+<div class="keys">🚶 <b>WASD / Arrow keys</b> — walk the vale<br>🖱️ <b>Click</b> — walk to a spot &nbsp;•&nbsp; <b>E / Space</b> — talk &amp; interact<br>💎 Collect <b>12 star-shards</b> scattered across the land<br>🏘️ Visit 3 towns, meet 8 wanderers, find 4 landmarks<br>🌅 Day turns to dusk as you explore — no enemies, just the road</div>
+<button id="start">Begin Exploring</button></div></div>
+<div id="wrap"><header><b>EMBERVALE</b><span id="hud"></span><span style="margin-left:auto;font-size:13px;color:#bcd0e0">WASD walk • Click to move • E talk</span></header>
+<canvas id="c"></canvas></div><div id="toast"></div>
+<script>
+"use strict";
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),hud=document.getElementById('hud'),toast=document.getElementById('toast');
+let W,H;function rs(){W=cv.width=cv.clientWidth*devicePixelRatio;H=cv.height=cv.clientHeight*devicePixelRatio}addEventListener('resize',rs);
+// Deterministic world generation
+let seed=987654321;const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff};
+const WORLD={w:3200,h:2400};
+const towns=[{x:520,y:520,name:'Emberford',c:'#b5654a'},{x:2500,y:620,name:'Mistral Port',c:'#4a7ab5'},{x:1600,y:1850,name:'Willowmere',c:'#5a9a6a'}];
+const landmarks=[{x:1600,y:420,name:'The Sunspire',icon:'🗼'},{x:420,y:1900,name:'Old King Statue',icon:'🗿'},{x:2820,y:1900,name:'Crystal Falls',icon:'💧'},{x:1600,y:1200,name:'Heart Tree',icon:'🌳'}];
+const houses=[];towns.forEach(t=>{for(let i=0;i<9;i++)houses.push({x:t.x+(rnd()-.5)*420,y:t.y+(rnd()-.5)*340,w:70+rnd()*50,h:56+rnd()*36,c:t.c,roof:['#7a3b2e','#5d4a7a','#2e5d6b','#8a6a2e'][i%4]})});
+const trees=[],rocks=[],flowers=[];
+for(let i=0;i<420;i++)trees.push({x:rnd()*WORLD.w,y:rnd()*WORLD.h,s:.7+rnd()*.9,hue:90+rnd()*50});
+for(let i=0;i<90;i++)rocks.push({x:rnd()*WORLD.w,y:rnd()*WORLD.h,s:8+rnd()*22});
+for(let i=0;i<500;i++)flowers.push({x:rnd()*WORLD.w,y:rnd()*WORLD.h,c:['#ffd98a','#ff9ab5','#c5a3ff','#fff'][i%4]});
+const river=[];for(let y=0;y<=WORLD.h;y+=60)river.push({x:2100+Math.sin(y/280)*260,y});
+const npcData=[['Mira the Baker','Fresh rolls at dawn, traveller. The shards sing near water, they say.'],
+['Old Fen','I walked this vale sixty years. The Heart Tree still hums at dusk.'],
+['Captain Rho','Mistral Port trades in salt and stories. Mind the gulls.'],
+['Sister Wren','Willowmere heals all who rest here. Sit a while.'],
+['Pip','I hid a shard by the Sunspire! …Oops. Forget I said that.'],
+['The Cartographer','Four landmarks, three towns, one road. You are the fifth landmark now.'],
+['Bram the Smith','No swords here, friend. I forge lanterns and good hinges.'],
+['Auntie Sol','Collect twelve shards and the vale lights up. I have seen it twice.']];
+const npcs=npcData.map((n,i)=>{const t=towns[i%3];return{x:t.x+(rnd()-.5)*360,y:t.y+(rnd()-.5)*300,name:n[0],line:n[1],hue:i*45,ph:rnd()*6.28,met:false}});
+const shards=[];for(let i=0;i<12;i++){const a=i/12*6.283;shards.push({x:1600+Math.cos(a)*(500+rnd()*900),y:1200+Math.sin(a)*(380+rnd()*650),got:false,ph:rnd()*6.28})}
+const player={x:520,y:700,sp:4.2,face:1,walk:0,target:null};
+const keys={};let started=false,time=0,quest=0,visited=new Set(),foundLm=new Set();
+addEventListener('keydown',e=>{keys[e.key.toLowerCase()]=true;if((e.key==='e'||e.key==='E'||e.key===' ')&&started)interact();if(e.key.startsWith('Arrow'))e.preventDefault()});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+cv.addEventListener('click',e=>{const r=cv.getBoundingClientRect();player.target={x:player.x+((e.clientX-r.left)*devicePixelRatio-W/2)/zoom,y:player.y+((e.clientY-r.top)*devicePixelRatio-H/2)/zoom}});
+const zoom=()=>Math.max(.55,Math.min(1.15,Math.min(W,H)/820));
+let toastT;function say(t){toast.textContent=t;toast.style.display='block';clearTimeout(toastT);toastT=setTimeout(()=>toast.style.display='none',4200)}
+function interact(){
+ for(const n of npcs)if(Math.hypot(n.x-player.x,n.y-player.y)<95){if(!n.met){n.met=true;quest++}say('💬 '+n.name+': “'+n.line+'”');return}
+ for(const l of landmarks)if(Math.hypot(l.x-player.x,l.y-player.y)<130){foundLm.add(l.name);say(l.icon+' '+l.name+' — landmark discovered ('+foundLm.size+'/4)');return}
+ say('The vale is quiet here. Follow the paths to a town.');
+}
+document.getElementById('start').onclick=()=>{document.getElementById('overlay').style.display='none';started=true;rs();say('Welcome to Embervale. Find 12 star-shards 💎 — towns glow on your minimap.')};
+function blocked(x,y){return houses.some(h=>Math.abs(x-h.x)<h.w/2+14&&Math.abs(y-h.y)<h.h/2+10)}
+function step(){
+ if(!started)return;time+=1/60;
+ let dx=(keys.d||keys.arrowright?1:0)-(keys.a||keys.arrowleft?1:0),dy=(keys.s||keys.arrowdown?1:0)-(keys.w||keys.arrowup?1:0);
+ if(dx||dy){player.target=null;const m=Math.hypot(dx,dy);dx/=m;dy/=m}
+ else if(player.target){const d=Math.hypot(player.target.x-player.x,player.target.y-player.y);if(d<8)player.target=null;else{dx=(player.target.x-player.x)/d;dy=(player.target.y-player.y)/d}}
+ if(dx||dy){const nx=Math.max(30,Math.min(WORLD.w-30,player.x+dx*player.sp)),ny=Math.max(30,Math.min(WORLD.h-30,player.y+dy*player.sp));
+  if(!blocked(nx,player.y))player.x=nx;if(!blocked(player.x,ny))player.y=ny;player.face=dx<0?-1:dx>0?1:player.face;player.walk+=.22}
+ npcs.forEach(n=>{n.x+=Math.sin(time*.4+n.ph)*.35;n.y+=Math.cos(time*.33+n.ph)*.3});
+ shards.forEach(s=>{if(!s.got&&Math.hypot(s.x-player.x,s.y-player.y)<46){s.got=true;const n=shards.filter(q=>q.got).length;
+  say(n===12?'✨ All 12 star-shards found! Embervale lights up — you are its legend now.':'💎 Star-shard collected ('+n+'/12)')}});
+ towns.forEach(t=>{if(Math.hypot(t.x-player.x,t.y-player.y)<330&&!visited.has(t.name)){visited.add(t.name);say('🏘️ You arrive in '+t.name+' ('+visited.size+'/3 towns)')}});
+}
+function draw(){
+ ctx.setTransform(1,0,0,1,0,0);
+ const day=.5+.5*Math.sin(time/90); // slow day cycle
+ ctx.fillStyle=`rgb(${70+day*35|0},${118+day*30|0},${62+day*22|0})`;ctx.fillRect(0,0,W,H);
+ const z=zoom(),cx=W/2-player.x*z,cy=H/2-player.y*z;
+ ctx.setTransform(z,0,0,z,cx,cy);
+ // paths between towns via Heart Tree
+ ctx.strokeStyle='#c9b183';ctx.lineCap='round';
+ towns.forEach(t=>{ctx.lineWidth=34;ctx.beginPath();ctx.moveTo(t.x,t.y);ctx.quadraticCurveTo((t.x+1600)/2+120,(t.y+1200)/2,1600,1200);ctx.stroke()});
+ // river
+ ctx.strokeStyle='#4a90c2';ctx.lineWidth=64;ctx.beginPath();river.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();
+ ctx.strokeStyle='rgba(255,255,255,.35)';ctx.lineWidth=8;ctx.beginPath();river.forEach((p,i)=>i?ctx.lineTo(p.x-14,p.y):ctx.moveTo(p.x-14,p.y));ctx.stroke();
+ flowers.forEach(f=>{ctx.fillStyle=f.c;ctx.beginPath();ctx.arc(f.x,f.y,3.4,0,7);ctx.fill()});
+ rocks.forEach(r=>{ctx.fillStyle='#8b93a0';ctx.beginPath();ctx.ellipse(r.x,r.y,r.s,r.s*.65,0,0,7);ctx.fill()});
+ // houses
+ houses.forEach(h=>{ctx.fillStyle='rgba(0,0,0,.18)';ctx.fillRect(h.x-h.w/2+5,h.y-h.h/2+8,h.w,h.h);
+  ctx.fillStyle='#e8dcc0';ctx.fillRect(h.x-h.w/2,h.y-h.h/2,h.w,h.h);
+  ctx.fillStyle=h.roof;ctx.beginPath();ctx.moveTo(h.x-h.w/2-7,h.y-h.h/2);ctx.lineTo(h.x,h.y-h.h/2-30);ctx.lineTo(h.x+h.w/2+7,h.y-h.h/2);ctx.closePath();ctx.fill();
+  ctx.fillStyle='#5a3a26';ctx.fillRect(h.x-8,h.y+h.h/2-26,16,26);
+  ctx.fillStyle=day<.45?'#ffd98a':'#9fc6dd';ctx.fillRect(h.x-h.w/2+10,h.y-8,13,13);ctx.fillRect(h.x+h.w/2-23,h.y-8,13,13)});
+ towns.forEach(t=>{ctx.fillStyle='#fff3d6';ctx.font='bold 30px Georgia';ctx.textAlign='center';ctx.shadowColor='#000';ctx.shadowBlur=6;ctx.fillText(t.name,t.x,t.y-215);ctx.shadowBlur=0});
+ landmarks.forEach(l=>{ctx.font='64px serif';ctx.textAlign='center';ctx.fillText(l.icon,l.x,l.y);
+  ctx.font='bold 21px Georgia';ctx.fillStyle='#fff3d6';ctx.shadowColor='#000';ctx.shadowBlur=5;ctx.fillText(l.name,l.x,l.y+42);ctx.shadowBlur=0});
+ shards.forEach(s=>{if(s.got)return;const b=Math.sin(time*3+s.ph)*7;ctx.save();ctx.translate(s.x,s.y+b);ctx.rotate(time*1.4+s.ph);
+  ctx.fillStyle='#ffe27a';ctx.shadowColor='#ffd98a';ctx.shadowBlur=22;ctx.beginPath();
+  for(let i=0;i<8;i++){const r=i%2?8:20,a=i*Math.PI/4;ctx[i?'lineTo':'moveTo'](Math.cos(a)*r,Math.sin(a)*r)}ctx.closePath();ctx.fill();ctx.restore()});
+ trees.slice().sort((a,b)=>a.y-b.y).forEach(t=>{if(Math.abs(t.x-player.x)>W/z/2+80||Math.abs(t.y-player.y)>H/z/2+80)return;
+  ctx.fillStyle='#5a3a26';ctx.fillRect(t.x-4*t.s,t.y,8*t.s,20*t.s);
+  ctx.fillStyle=`hsl(${t.hue},42%,${30+day*12}%)`;ctx.beginPath();ctx.arc(t.x,t.y-16*t.s,24*t.s,0,7);ctx.arc(t.x-16*t.s,t.y-4*t.s,17*t.s,0,7);ctx.arc(t.x+16*t.s,t.y-4*t.s,17*t.s,0,7);ctx.fill()});
+ const person=(x,y,hue,face,walk,label)=>{const bob=Math.abs(Math.sin(walk))*4;
+  ctx.fillStyle='rgba(0,0,0,.25)';ctx.beginPath();ctx.ellipse(x,y+24,15,6,0,0,7);ctx.fill();
+  ctx.fillStyle=`hsl(${hue},55%,42%)`;ctx.beginPath();ctx.ellipse(x,y+4-bob,14,19,0,0,7);ctx.fill();
+  ctx.fillStyle='#f2c79b';ctx.beginPath();ctx.arc(x,y-20-bob,11,0,7);ctx.fill();
+  ctx.fillStyle='#3a2a1c';ctx.beginPath();ctx.arc(x,y-25-bob,11,Math.PI,0);ctx.fill();
+  ctx.fillStyle='#222';ctx.beginPath();ctx.arc(x+face*4-3,y-20-bob,1.7,0,7);ctx.arc(x+face*4+4,y-20-bob,1.7,0,7);ctx.fill();
+  if(label){ctx.font='bold 16px Georgia';ctx.textAlign='center';ctx.fillStyle='#fff';ctx.shadowColor='#000';ctx.shadowBlur=4;ctx.fillText(label,x,y-42-bob);ctx.shadowBlur=0}};
+ npcs.forEach(n=>person(n.x,n.y,n.hue,1,time*2+n.ph,Math.hypot(n.x-player.x,n.y-player.y)<260?n.name:''));
+ if(player.target){ctx.strokeStyle='#ffd98a';ctx.lineWidth=3;ctx.beginPath();ctx.arc(player.target.x,player.target.y,13+Math.sin(time*6)*3,0,7);ctx.stroke()}
+ person(player.x,player.y,215,player.face,player.walk,'You');
+ // dusk tint
+ ctx.setTransform(1,0,0,1,0,0);ctx.fillStyle=`rgba(30,26,70,${(1-day)*.34})`;ctx.fillRect(0,0,W,H);
+ // minimap
+ const mw=210*devicePixelRatio,mh=mw*WORLD.h/WORLD.w,mx=W-mw-16,my=16;
+ ctx.fillStyle='rgba(13,22,32,.82)';ctx.fillRect(mx,my,mw,mh);ctx.strokeStyle='#c9a45c';ctx.strokeRect(mx,my,mw,mh);
+ const dot=(x,y,c,r)=>{ctx.fillStyle=c;ctx.beginPath();ctx.arc(mx+x/WORLD.w*mw,my+y/WORLD.h*mh,r*devicePixelRatio,0,7);ctx.fill()};
+ towns.forEach(t=>dot(t.x,t.y,'#ffd98a',4));landmarks.forEach(l=>dot(l.x,l.y,'#c5a3ff',3.4));
+ shards.forEach(s=>{if(!s.got)dot(s.x,s.y,'#ffe27a',2.6)});dot(player.x,player.y,'#fff',4.6);
+ const got=shards.filter(s=>s.got).length;
+ hud.textContent=`💎 ${got}/12 shards   🏘️ ${visited.size}/3 towns   💬 ${quest}/8 wanderers   🗿 ${foundLm.size}/4 landmarks   ${day>.6?'☀️ Day':day>.35?'🌇 Dusk':'🌙 Night'}`;
+}
+function loop(){step();draw();requestAnimationFrame(loop)}rs();loop();
+</script></body></html>
